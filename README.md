@@ -1,6 +1,10 @@
 # Зеркало окна для стримов в Telegram
 
+[![build](https://github.com/DmitryLegend/tg-window-mirror/actions/workflows/build.yml/badge.svg)](https://github.com/DmitryLegend/tg-window-mirror/actions/workflows/build.yml)
+
 Маленькое приложение для Windows: выбираешь любое окно (Telegram Web App, браузер, Telegram Desktop) — оно показывается в отдельном окне-зеркале. Это окно можно расшарить в стриме или видеочате Telegram.
+
+Готовый exe (Windows x64) можно скачать в [Releases → latest](https://github.com/DmitryLegend/tg-window-mirror/releases/latest) — он обновляется автоматически при каждом пуше в `main`.
 
 ## Что нужно
 
@@ -35,3 +39,7 @@
 
 Если у тебя установлен только .NET 10, замени в `TgWindowMirror.csproj` строку
 `<TargetFramework>net8.0-windows</TargetFramework>` на `<TargetFramework>net10.0-windows</TargetFramework>`.
+
+## Лицензия
+
+MIT, см. [LICENSE](LICENSE).
