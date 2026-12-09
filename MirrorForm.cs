@@ -15,33 +15,27 @@ sealed class MirrorForm : Form
     readonly string? chatUrl;
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly System.Windows.Forms.Timer sessionTimer;
+    readonly ThumbnailScene scene = new();
 
-    IntPtr source;
-    string sourceTitle;
-    IntPtr thumbnail;
+    string sceneTitle;
     ChatOverlayForm? chat;
-    Rectangle crop = Rectangle.Empty;
-    Rectangle shownRegion;
-    Rectangle destRect;
-    Size sourceSize;
-    bool dragging;
-    Point dragStart;
-    Rectangle dragRegion;
-    Rectangle dragDest;
     string? placeholder;
     string? statusNote;
     DateTime statusUntil;
+    int dragIndex = -1;
+    Point dragStart;
+    Rectangle dragRegion;
+    Rectangle dragDest;
 
-    public MirrorForm(IntPtr source, string title, bool topMost, bool clickThrough, string? chatUrl, AppSettings settings, Screen screen)
+    public MirrorForm(IReadOnlyList<(IntPtr Hwnd, string Title)> sources, bool topMost, bool clickThrough, string? chatUrl, AppSettings settings, Screen screen)
     {
-        this.source = source;
-        sourceTitle = title;
         this.settings = settings;
         this.screen = screen;
         this.clickThrough = clickThrough;
         this.chatUrl = chatUrl;
+        sceneTitle = sources.Count > 0 ? sources[0].Title : "нет источника";
 
-        Text = "Зеркало: " + title;
+        Text = "Зеркало: " + sceneTitle;
         StartPosition = FormStartPosition.Manual;
         Bounds = screen.WorkingArea;
         WindowState = FormWindowState.Maximized;
@@ -50,6 +44,8 @@ sealed class MirrorForm : Form
         MinimumSize = new Size(320, 200);
         KeyPreview = true;
         Cursor = clickThrough ? Cursors.Default : Cursors.Cross;
+
+        scene.SetSources(sources);
 
         sessionTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         sessionTimer.Tick += (_, _) => OnSessionTick();
@@ -76,13 +72,8 @@ sealed class MirrorForm : Form
         base.OnShown(e);
         sessionTimer.Start();
         RegisterHotkeys();
-        if (Native.DwmRegisterThumbnail(Handle, source, out thumbnail) != 0)
-        {
-            MessageBox.Show(this, "Не получилось захватить это окно.", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
-            return;
-        }
-        UpdateThumbnail();
+        scene.SetDestination(Handle);
+        scene.SetArea(ClientRectangle);
         if (chatUrl != null)
         {
             chat = new ChatOverlayForm(chatUrl, clickThrough, screen, settings.ChatOverlayBounds);
@@ -96,7 +87,7 @@ sealed class MirrorForm : Form
             MessageBox.Show(this, "Ctrl+Alt+Q занят другим приложением. Закрыть зеркало можно через Alt+Tab.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Native.RegisterHotKey(Handle, SnapshotHotkeyId, Native.MOD_CONTROL | Native.MOD_ALT, (uint)Keys.S);
         for (int i = 0; i < settings.Presets.Count && i < 9; i++)
-            if (settings.Presets[i].Length > 0)
+            if (settings.Presets[i].Count > 0)
                 Native.RegisterHotKey(Handle, PresetHotkeyBase + i, 0, (uint)Keys.F1 + (uint)i);
     }
 
@@ -117,8 +108,7 @@ sealed class MirrorForm : Form
             }
             if (id >= PresetHotkeyBase)
             {
-                int index = id - PresetHotkeyBase;
-                if (index < settings.Presets.Count) TrySwitchToPreset(settings.Presets[index]);
+                TrySwitchToPreset(id - PresetHotkeyBase);
                 return;
             }
         }
@@ -127,14 +117,12 @@ sealed class MirrorForm : Form
 
     void OnSessionTick()
     {
-        if (!Native.IsWindow(source))
+        bool changed = scene.Poll();
+        if (changed) Invalidate();
+        if (scene.IsEmpty)
         {
             if (!TryAutoSwitch())
                 SetPlaceholder("Источник закрыт.\nF1–F9: другой пресет · Esc: закрыть");
-        }
-        else if (Native.IsIconic(source))
-        {
-            SetPlaceholder("Источник свернут.\nРазверни окно - картинка вернётся.");
         }
         else
         {
@@ -149,7 +137,7 @@ sealed class MirrorForm : Form
         string time = elapsed.TotalHours >= 1 ? elapsed.ToString(@"h\:mm\:ss") : elapsed.ToString(@"mm\:ss");
         string note = statusNote != null && DateTime.Now < statusUntil ? " · " + statusNote : "";
         if (statusNote != null && DateTime.Now >= statusUntil) statusNote = null;
-        Text = $"Зеркало: {sourceTitle} · {time}{note}";
+        Text = $"Зеркало: {sceneTitle} · {time}{note}";
     }
 
     void FlashStatus(string note)
@@ -159,65 +147,48 @@ sealed class MirrorForm : Form
         UpdateTitle();
     }
 
+    List<(IntPtr Hwnd, string Title)> ResolvePreset(int index)
+    {
+        if (index < 0 || index >= settings.Presets.Count) return new List<(IntPtr Hwnd, string Title)>();
+        return Native.ResolveWindows(settings.Presets[index]);
+    }
+
     bool TryAutoSwitch()
     {
-        foreach (string title in settings.Presets)
+        for (int i = 0; i < settings.Presets.Count; i++)
         {
-            if (title.Length == 0) continue;
-            IntPtr hwnd = Native.FindWindowByTitle(title);
-            if (hwnd == IntPtr.Zero || hwnd == source || Native.IsIconic(hwnd)) continue;
-            SwitchSource(hwnd, title);
+            var resolved = ResolvePreset(i);
+            if (resolved.Count == 0) continue;
+            ApplySources(resolved);
             return true;
         }
         return false;
     }
 
-    void TrySwitchToPreset(string title)
+    void TrySwitchToPreset(int index)
     {
-        if (title.Length == 0) return;
-        IntPtr hwnd = Native.FindWindowByTitle(title);
-        if (hwnd == IntPtr.Zero)
+        var resolved = ResolvePreset(index);
+        if (resolved.Count == 0)
         {
-            FlashStatus("окно не найдено");
+            FlashStatus("пресет пуст или окна закрыты");
             return;
         }
-        if (hwnd == source) return;
-        SwitchSource(hwnd, title);
-        FlashStatus("пресет: " + title);
+        ApplySources(resolved);
+        FlashStatus($"F{index + 1}");
     }
 
-    void SwitchSource(IntPtr hwnd, string title)
+    void ApplySources(List<(IntPtr Hwnd, string Title)> sources)
     {
-        source = hwnd;
-        sourceTitle = title;
-        crop = Rectangle.Empty;
-        if (thumbnail != IntPtr.Zero)
-        {
-            Native.DwmUnregisterThumbnail(thumbnail);
-            thumbnail = IntPtr.Zero;
-        }
-        if (Native.DwmRegisterThumbnail(Handle, source, out thumbnail) == 0)
-        {
-            placeholder = null;
-            UpdateThumbnail();
-            Invalidate();
-        }
-        else
-        {
-            thumbnail = IntPtr.Zero;
-            SetPlaceholder("Не удалось захватить окно.");
-        }
+        scene.SetSources(sources);
+        sceneTitle = sources[0].Title;
+        ClearPlaceholder();
+        Invalidate();
     }
 
     void SetPlaceholder(string message)
     {
         if (placeholder == message) return;
         placeholder = message;
-        if (thumbnail != IntPtr.Zero)
-        {
-            var props = new Native.DWM_THUMBNAIL_PROPERTIES { dwFlags = Native.DWM_TNP_VISIBLE, fVisible = false };
-            Native.DwmUpdateThumbnailProperties(thumbnail, ref props);
-        }
         Invalidate();
     }
 
@@ -225,98 +196,49 @@ sealed class MirrorForm : Form
     {
         if (placeholder == null) return;
         placeholder = null;
-        UpdateThumbnail();
         Invalidate();
     }
 
     protected override void OnClientSizeChanged(EventArgs e)
     {
         base.OnClientSizeChanged(e);
-        UpdateThumbnail();
+        scene.SetArea(ClientRectangle);
     }
-
-    void UpdateThumbnail()
-    {
-        if (thumbnail == IntPtr.Zero || placeholder != null) return;
-        if (Native.DwmQueryThumbnailSourceSize(thumbnail, out var size) != 0 || size.cx <= 0 || size.cy <= 0) return;
-        sourceSize = new Size(size.cx, size.cy);
-
-        var full = new Rectangle(Point.Empty, sourceSize);
-        shownRegion = crop.IsEmpty ? full : Rectangle.Intersect(crop, full);
-        if (shownRegion.Width < 8 || shownRegion.Height < 8)
-        {
-            shownRegion = full;
-            crop = Rectangle.Empty;
-        }
-
-        Rectangle area = ClientRectangle;
-        double scale = Math.Min((double)area.Width / shownRegion.Width, (double)area.Height / shownRegion.Height);
-        int width = Math.Max(1, (int)(shownRegion.Width * scale));
-        int height = Math.Max(1, (int)(shownRegion.Height * scale));
-        int left = area.X + (area.Width - width) / 2;
-        int top = area.Y + (area.Height - height) / 2;
-        destRect = new Rectangle(left, top, width, height);
-
-        var props = new Native.DWM_THUMBNAIL_PROPERTIES
-        {
-            dwFlags = Native.DWM_TNP_RECTDESTINATION | Native.DWM_TNP_RECTSOURCE | Native.DWM_TNP_VISIBLE | Native.DWM_TNP_SOURCECLIENTAREAONLY | Native.DWM_TNP_OPACITY,
-            rcDestination = ToRect(destRect),
-            rcSource = ToRect(shownRegion),
-            opacity = 255,
-            fVisible = true,
-            fSourceClientAreaOnly = true,
-        };
-        Native.DwmUpdateThumbnailProperties(thumbnail, ref props);
-    }
-
-    static Native.RECT ToRect(Rectangle r) => new() { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left || thumbnail == IntPtr.Zero || placeholder != null) return;
-        dragging = true;
-        dragRegion = shownRegion;
-        dragDest = destRect;
-        dragStart = ToSource(e.Location, dragRegion, dragDest);
+        if (e.Button != MouseButtons.Left) return;
+        int index = scene.TileIndexAt(e.Location);
+        if (index < 0) return;
+        dragIndex = index;
+        dragRegion = scene.RegionAt(index);
+        dragDest = scene.DestAt(index);
+        dragStart = ThumbnailScene.MapToSource(e.Location, dragRegion, dragDest);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (!dragging) return;
-        Point current = ToSource(e.Location, dragRegion, dragDest);
+        if (dragIndex < 0) return;
+        Point current = ThumbnailScene.MapToSource(e.Location, dragRegion, dragDest);
         var rect = Rectangle.FromLTRB(
             Math.Min(dragStart.X, current.X), Math.Min(dragStart.Y, current.Y),
             Math.Max(dragStart.X, current.X), Math.Max(dragStart.Y, current.Y));
-        rect = Rectangle.Intersect(rect, new Rectangle(Point.Empty, sourceSize));
-        if (rect.Width >= 16 && rect.Height >= 16)
-        {
-            crop = rect;
-            UpdateThumbnail();
-        }
+        if (rect.Width >= 16 && rect.Height >= 16) scene.SetCrop(dragIndex, rect);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        dragging = false;
+        dragIndex = -1;
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
-        crop = Rectangle.Empty;
-        UpdateThumbnail();
-    }
-
-    Point ToSource(Point client, Rectangle region, Rectangle dest)
-    {
-        if (dest.Width <= 0 || region.Width <= 0) return Point.Empty;
-        double scale = (double)dest.Width / region.Width;
-        return new Point(
-            region.X + (int)((client.X - dest.X) / scale),
-            region.Y + (int)((client.Y - dest.Y) / scale));
+        int index = scene.TileIndexAt(e.Location);
+        if (index >= 0) scene.ResetCrop(index);
     }
 
     void SaveSnapshot()
@@ -343,9 +265,13 @@ sealed class MirrorForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (placeholder == null) return;
-        TextRenderer.DrawText(e.Graphics, placeholder, Theme.TitleMedium, ClientRectangle, Theme.OnSurfaceVariant,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+        if (placeholder != null)
+        {
+            TextRenderer.DrawText(e.Graphics, placeholder, Theme.TitleMedium, ClientRectangle, Theme.OnSurfaceVariant,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+            return;
+        }
+        scene.Paint(e.Graphics);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -367,11 +293,7 @@ sealed class MirrorForm : Form
         if (clickThrough) Native.UnregisterHotKey(Handle, CloseHotkeyId);
         Native.UnregisterHotKey(Handle, SnapshotHotkeyId);
         for (int i = 0; i < 9; i++) Native.UnregisterHotKey(Handle, PresetHotkeyBase + i);
-        if (thumbnail != IntPtr.Zero)
-        {
-            Native.DwmUnregisterThumbnail(thumbnail);
-            thumbnail = IntPtr.Zero;
-        }
+        scene.Dispose();
         base.OnFormClosed(e);
     }
 }

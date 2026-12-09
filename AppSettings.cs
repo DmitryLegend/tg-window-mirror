@@ -9,7 +9,8 @@ sealed class AppSettings
     public bool ChatInMirror { get; set; } = true;
     public string ChatUrl { get; set; } = "";
     public string LastWindowTitle { get; set; } = "";
-    public List<string> Presets { get; set; } = new();
+    public List<string> Scene { get; set; } = new();
+    public List<List<string>> Presets { get; set; } = new();
     public Rectangle? ChatOverlayBounds { get; set; }
 
     static string FilePath => Path.Combine(

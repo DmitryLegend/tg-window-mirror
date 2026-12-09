@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using TgWindowMirror.Controls;
@@ -8,10 +9,14 @@ sealed class ChatOverlayForm : Form
 {
     const int ResizeBorder = 6;
     const string TelegramUrl = "https://web.telegram.org/";
+    const int ExpandedWebHeight = 220;
 
     readonly string url;
     readonly bool clickThrough;
-    readonly WebView2 web = new() { Dock = DockStyle.Fill };
+    readonly WebView2 web = new() { Dock = DockStyle.Bottom, Height = ExpandedWebHeight };
+    readonly MessageFeed feed = new() { Dock = DockStyle.Fill };
+    readonly Md3Button expandButton = new() { Text = "↓", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(36, 32), TabStop = false };
+    bool webExpanded = true;
 
     public ChatOverlayForm(string url, bool clickThrough, Screen screen, Rectangle? savedBounds)
     {
@@ -70,14 +75,23 @@ sealed class ChatOverlayForm : Form
         home.Click += (_, _) => Navigate(TelegramUrl);
         reload.Click += (_, _) => web.CoreWebView2?.Reload();
         close.Click += (_, _) => Close();
-        buttons.Controls.AddRange(new Control[] { home, reload, close });
+        expandButton.Click += (_, _) => SetWebExpanded(!webExpanded);
+        buttons.Controls.AddRange(new Control[] { home, reload, expandButton, close });
 
         header.Controls.Add(label);
         header.Controls.Add(buttons);
 
         web.DefaultBackgroundColor = Theme.SurfaceContainerLow;
+        Controls.Add(feed);
         Controls.Add(web);
         Controls.Add(header);
+    }
+
+    void SetWebExpanded(bool expanded)
+    {
+        webExpanded = expanded;
+        web.Visible = expanded;
+        expandButton.Text = expanded ? "↓" : "↑";
     }
 
     protected override CreateParams CreateParams
@@ -102,12 +116,30 @@ sealed class ChatOverlayForm : Form
                 "TgWindowMirror", "WebView2");
             var environment = await CoreWebView2Environment.CreateAsync(null, dataFolder);
             await web.EnsureCoreWebView2Async(environment);
+            web.CoreWebView2.WebMessageReceived += OnWebMessage;
+            await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(ScraperScript);
             Navigate(url);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, "Не удалось открыть чат (WebView2 Runtime установлен?): " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Close();
+        }
+    }
+
+    void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
+            var root = doc.RootElement;
+            string sender = root.TryGetProperty("sender", out var s) ? s.GetString() ?? "" : "";
+            string text = root.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+            if (text.Length > 0) feed.Add(sender, text);
+        }
+        catch
+        {
+            // не наш формат сообщения - игнорируем
         }
     }
 
@@ -142,4 +174,52 @@ sealed class ChatOverlayForm : Form
         if (e.KeyCode == Keys.Escape) Close();
         base.OnKeyDown(e);
     }
+
+    // Вытаскивает новые сообщения из открытого чата и шлёт их в приложение.
+    // Адаптеры под Telegram Web, Twitch и YouTube; селекторы могут меняться при обновлении сайтов.
+    const string ScraperScript = """
+        (() => {
+          if (window.__mirrorChatHooked) return;
+          window.__mirrorChatHooked = true;
+          const host = location.hostname;
+          const adapters = [
+            { match: 'web.telegram.org', item: '.Message', text: '.message, .text-content', sender: '.name, .peer-title, .user-title', container: '.MessageList, .bubbles, .chat' },
+            { match: 'twitch.tv', item: '.chat-line__message', text: '[data-a-target="chat-message-text"]', sender: '[data-a-target="chat-message-username"]', container: '' },
+            { match: 'youtube.com', item: 'yt-live-chat-text-message-renderer', text: '#message', sender: '#author-name', container: '' }
+          ];
+          const adapter = adapters.find(a => host.includes(a.match));
+          if (!adapter) return;
+          const seen = new WeakSet();
+          const send = (el) => {
+            if (seen.has(el)) return;
+            if (adapter.container && !el.closest(adapter.container)) return;
+            const textEl = el.querySelector(adapter.text) || el;
+            const text = (textEl.innerText || '').trim();
+            if (!text) return;
+            seen.add(el);
+            const senderEl = el.querySelector(adapter.sender);
+            const sender = senderEl ? (senderEl.innerText || '').trim() : '';
+            chrome.webview.postMessage(JSON.stringify({ sender, text }));
+          };
+          const scan = (root) => {
+            if (root.nodeType !== 1) return;
+            if (root.matches && root.matches(adapter.item)) send(root);
+            if (root.querySelectorAll) root.querySelectorAll(adapter.item).forEach(send);
+          };
+          const init = () => {
+            if (!document.body) { document.addEventListener('DOMContentLoaded', init, { once: true }); return; }
+            new MutationObserver((mutations) => {
+              for (const m of mutations) for (const node of m.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (node.closest) {
+                  const item = node.closest(adapter.item);
+                  if (item) send(item);
+                }
+                scan(node);
+              }
+            }).observe(document.body, { childList: true, subtree: true });
+          };
+          init();
+        })();
+        """;
 }

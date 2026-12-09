@@ -48,6 +48,18 @@ static class Native
         return found;
     }
 
+    public static List<(IntPtr Hwnd, string Title)> ResolveWindows(IEnumerable<string> titles)
+    {
+        var result = new List<(IntPtr Hwnd, string Title)>();
+        foreach (string title in titles)
+        {
+            if (title.Length == 0) continue;
+            IntPtr hwnd = FindWindowByTitle(title);
+            if (hwnd != IntPtr.Zero) result.Add((hwnd, title));
+        }
+        return result;
+    }
+
     [DllImport("user32.dll")]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint virtualKey);
 
