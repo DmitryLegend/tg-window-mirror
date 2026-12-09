@@ -55,6 +55,11 @@ public sealed class Md3Button : Button
             Md3ButtonStyle.Tonal => Theme.OnSecondaryContainer,
             _ => Theme.Primary,
         };
+        if (!Enabled)
+        {
+            background = Color.FromArgb(31, Theme.OnSurface);
+            foreground = Color.FromArgb(97, Theme.OnSurface);
+        }
 
         using var path = Theme.RoundedRect(rect, radius);
         if (background.A > 0)
@@ -64,10 +69,10 @@ public sealed class Md3Button : Button
         }
         if (style == Md3ButtonStyle.Outlined)
         {
-            using var pen = new Pen(Theme.Outline);
+            using var pen = new Pen(Enabled ? Theme.Outline : Color.FromArgb(97, Theme.Outline));
             g.DrawPath(pen, path);
         }
-        if (hover || pressed)
+        if (Enabled && (hover || pressed))
             Theme.FillStateLayer(g, foreground, path, pressed ? 0.10 : 0.08);
         if (Focused && ShowFocusCues)
         {

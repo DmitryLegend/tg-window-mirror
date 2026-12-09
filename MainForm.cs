@@ -14,18 +14,39 @@ sealed class MainForm : Form
     readonly WaveProgress wave = new();
     readonly Md3Button closeButton = new() { Text = "×", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(36, 36), TabStop = false };
     readonly Md3Button showButton = new() { Text = "Показать", Style = Md3ButtonStyle.Filled };
-    readonly Md3Button refreshButton = new() { Text = "Обновить", Style = Md3ButtonStyle.Text };
+    readonly Md3Button refreshButton = new() { Text = "Обновить", Style = Md3ButtonStyle.Outlined, Dock = DockStyle.Fill };
     readonly Md3Switch topMostSwitch = new() { Text = "Поверх всех окон", Checked = true };
     readonly Md3Switch clickThroughSwitch = new() { Text = "Клики сквозные" };
     readonly Md3Switch chatInMirrorSwitch = new() { Text = "Чат в зеркале", Checked = true };
     readonly Md3TextField chatUrlField = new() { PlaceholderText = "Ссылка на чат (twitch, t.me, ...)" };
+    readonly Label previewTitle = new()
+    {
+        AutoSize = false,
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleCenter,
+        Font = Theme.TitleMedium,
+        ForeColor = Theme.OnSurface,
+        BackColor = Color.Transparent,
+        Text = "Окно не выбрано",
+    };
+    readonly Label previewSubtitle = new()
+    {
+        AutoSize = false,
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.TopCenter,
+        Font = Theme.BodyMedium,
+        ForeColor = Theme.OnSurfaceVariant,
+        BackColor = Color.Transparent,
+        Text = "Выбери окно слева — зеркало откроется на весь экран,\nего можно расшарить в стриме Telegram.",
+    };
     readonly Label presetHint = new()
     {
-        Text = "F1–F9: пресеты окон · Shift+F1–F9: запомнить выбранное",
+        Text = "F1–F9: пресеты · Shift+F1–F9: запомнить",
         AutoSize = true,
         Font = Theme.LabelSmall,
         ForeColor = Theme.OnSurfaceVariant,
         BackColor = Color.Transparent,
+        MaximumSize = new Size(252, 0),
         Margin = new Padding(4, 8, 0, 0),
     };
     readonly System.Windows.Forms.Timer liveRefresh = new() { Interval = 2000 };
@@ -37,8 +58,8 @@ sealed class MainForm : Form
         Text = "Зеркало окна";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(880, 560);
-        MinimumSize = new Size(680, 460);
+        ClientSize = new Size(1100, 620);
+        MinimumSize = new Size(940, 520);
         BackColor = Theme.Surface;
         TransparencyKey = Theme.Surface;
         DoubleBuffered = true;
@@ -75,77 +96,118 @@ sealed class MainForm : Form
         showButton.Click += (_, _) => ShowMirror();
         refreshButton.Click += (_, _) => RefreshWindows();
         windowList.DoubleClick += (_, _) => ShowMirror();
+        windowList.SelectedIndexChanged += (_, _) => UpdatePreviewInfo();
 
-        var windowsLabel = new Label
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 340));
+        content.Controls.Add(BuildSourcesCard(), 0, 0);
+        content.Controls.Add(BuildPreviewCard(), 1, 0);
+        content.Controls.Add(BuildChatCard(), 2, 0);
+        Controls.Add(content);
+    }
+
+    Md3Card BuildSourcesCard()
+    {
+        var switches = new FlowLayoutPanel
         {
-            Text = "ОКНА",
+            Dock = DockStyle.Fill,
             AutoSize = true,
-            Font = Theme.LabelSmall,
-            ForeColor = Theme.OnSurfaceVariant,
-            BackColor = Color.Transparent,
-            Margin = new Padding(4, 0, 0, 6),
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            Margin = new Padding(0, 8, 0, 0),
         };
-
-        var listCard = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(8), Margin = new Padding(0) };
-        listCard.Controls.Add(windowList);
-
-        var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0, 10, 0, 0) };
-        buttonRow.Controls.AddRange(new Control[] { showButton, refreshButton });
-
-        var switches = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
         switches.Controls.AddRange(new Control[] { topMostSwitch, clickThroughSwitch });
 
-        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(0, 0, 8, 0) };
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        left.Controls.Add(windowsLabel, 0, 0);
-        left.Controls.Add(listCard, 0, 1);
-        left.Controls.Add(buttonRow, 0, 2);
-        left.Controls.Add(switches, 0, 3);
-        left.Controls.Add(presetHint, 0, 4);
+        var stack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = Theme.SurfaceContainerLow };
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.Controls.Add(SectionLabel("ИСТОЧНИКИ"), 0, 0);
+        stack.Controls.Add(windowList, 0, 1);
+        stack.Controls.Add(refreshButton, 0, 2);
+        stack.Controls.Add(switches, 0, 3);
+        stack.Controls.Add(presetHint, 0, 4);
 
-        var chatLabel = new Label
+        var card = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0, 0, 8, 0) };
+        card.Controls.Add(stack);
+        return card;
+    }
+
+    Md3Card BuildPreviewCard()
+    {
+        showButton.Dock = DockStyle.Fill;
+        showButton.Margin = new Padding(48, 10, 48, 0);
+
+        var stack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = Theme.SurfaceContainerLow };
+        stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceContainerLow }, 0, 0);
+        stack.Controls.Add(previewTitle, 0, 1);
+        stack.Controls.Add(previewSubtitle, 0, 2);
+        stack.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceContainerLow }, 0, 3);
+        stack.Controls.Add(showButton, 0, 4);
+
+        var card = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0, 0, 8, 0) };
+        card.Controls.Add(stack);
+        return card;
+    }
+
+    Md3Card BuildChatCard()
+    {
+        var hint = new Label
         {
-            Text = "ЧАТ",
+            Text = "Чат откроется поверх зеркала справа, как у твич-стримеров. При сквозных кликах чат только для чтения.",
             AutoSize = true,
             Font = Theme.LabelSmall,
             ForeColor = Theme.OnSurfaceVariant,
             BackColor = Color.Transparent,
-            Margin = new Padding(4, 0, 0, 4),
+            MaximumSize = new Size(300, 0),
         };
 
-        var chatHint = new Label
+        var stack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.SurfaceContainerLow };
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        stack.Controls.Add(SectionLabel("ЧАТ"), 0, 0);
+        stack.Controls.Add(chatUrlField, 0, 1);
+        stack.Controls.Add(chatInMirrorSwitch, 0, 2);
+        stack.Controls.Add(hint, 0, 3);
+
+        var card = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0) };
+        card.Controls.Add(stack);
+        return card;
+    }
+
+    static Label SectionLabel(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Font = Theme.LabelSmall,
+        ForeColor = Theme.OnSurfaceVariant,
+        BackColor = Color.Transparent,
+        Margin = new Padding(4, 0, 0, 6),
+    };
+
+    void UpdatePreviewInfo()
+    {
+        if (windowList.SelectedItem is WindowEntry entry)
         {
-            Text = "Чат откроется поверх зеркала справа, как у\nтвич-стримеров. Если включены сквозные\nклики, чат только для чтения.",
-            AutoSize = true,
-            Font = Theme.LabelSmall,
-            ForeColor = Theme.OnSurfaceVariant,
-            BackColor = Color.Transparent,
-            Margin = new Padding(4, 0, 0, 0),
-        };
-
-        var chatStack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.SurfaceContainerLow };
-        chatStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        chatStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-        chatStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        chatStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        chatStack.Controls.Add(chatLabel, 0, 0);
-        chatStack.Controls.Add(chatUrlField, 0, 1);
-        chatStack.Controls.Add(chatInMirrorSwitch, 0, 2);
-        chatStack.Controls.Add(chatHint, 0, 3);
-
-        var chatCard = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(8, 0, 0, 0) };
-        chatCard.Controls.Add(chatStack);
-
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-        content.Controls.Add(left, 0, 0);
-        content.Controls.Add(chatCard, 1, 0);
-        Controls.Add(content);
+            previewTitle.Text = entry.Title;
+            showButton.Enabled = true;
+        }
+        else
+        {
+            previewTitle.Text = "Окно не выбрано";
+            showButton.Enabled = false;
+        }
     }
 
     void ApplySettings()
@@ -182,6 +244,7 @@ sealed class MainForm : Form
         windowList.EndUpdate();
 
         SelectWindow(selected != IntPtr.Zero ? selected : FindByTitle(settings.LastWindowTitle));
+        UpdatePreviewInfo();
     }
 
     IntPtr FindByTitle(string title)
