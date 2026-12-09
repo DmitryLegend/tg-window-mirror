@@ -1,43 +1,148 @@
 using System.Text;
+using TgWindowMirror.Controls;
 
 namespace TgWindowMirror;
 
 sealed class MainForm : Form
 {
-    readonly ListBox windowList = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-    readonly CheckBox topMostBox = new() { Text = "Поверх всех окон", Checked = true, AutoSize = true, Margin = new Padding(16, 7, 0, 0) };
-    readonly CheckBox clickThroughBox = new() { Text = "Клики сквозные", AutoSize = true, Margin = new Padding(16, 7, 0, 0) };
-    readonly Button refreshButton = new() { Text = "Обновить", AutoSize = true };
-    readonly Button showButton = new() { Text = "Показать", AutoSize = true };
+    const int HeaderHeight = 64;
+    const int ResizeBorder = 6;
+
+    readonly AppSettings settings;
+
+    readonly Md3ListBox windowList = new() { Dock = DockStyle.Fill };
+    readonly WaveProgress wave = new();
+    readonly Md3Button closeButton = new() { Text = "×", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(36, 36), TabStop = false };
+    readonly Md3Button showButton = new() { Text = "Показать", Style = Md3ButtonStyle.Filled };
+    readonly Md3Button refreshButton = new() { Text = "Обновить", Style = Md3ButtonStyle.Text };
+    readonly Md3Switch topMostSwitch = new() { Text = "Поверх всех окон", Checked = true };
+    readonly Md3Switch clickThroughSwitch = new() { Text = "Клики сквозные" };
+    readonly Md3Switch chatInMirrorSwitch = new() { Text = "Чат в зеркале", Checked = true };
+    readonly Md3TextField chatUrlField = new() { PlaceholderText = "Ссылка на чат (twitch, t.me, ...)" };
+    readonly System.Windows.Forms.Timer liveRefresh = new() { Interval = 2000 };
 
     public MainForm()
     {
-        Text = "Окно для стрима";
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 380);
-        MinimumSize = new Size(380, 260);
+        settings = AppSettings.Load();
 
+        Text = "Зеркало окна";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(880, 560);
+        MinimumSize = new Size(680, 460);
+        BackColor = Theme.Surface;
+        TransparencyKey = Theme.Surface;
+        DoubleBuffered = true;
+        MaximizeBox = false;
+        Font = Theme.BodyMedium;
+        Padding = new Padding(16, HeaderHeight + 18, 16, 16);
+
+        BuildHeader();
+        BuildContent();
+        ApplySettings();
+        RefreshWindows();
+
+        liveRefresh.Tick += (_, _) =>
+        {
+            if (!windowList.Focused) RefreshWindows();
+        };
+        liveRefresh.Start();
+    }
+
+    void BuildHeader()
+    {
+        closeButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        closeButton.Location = new Point(ClientSize.Width - 52, 12);
+        closeButton.Click += (_, _) => Close();
+        Controls.Add(closeButton);
+
+        wave.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        wave.Bounds = new Rectangle(16, HeaderHeight, ClientSize.Width - 32, 10);
+        Controls.Add(wave);
+    }
+
+    void BuildContent()
+    {
         showButton.Click += (_, _) => ShowMirror();
         refreshButton.Click += (_, _) => RefreshWindows();
         windowList.DoubleClick += (_, _) => ShowMirror();
 
-        var buttons = new FlowLayoutPanel
+        var windowsLabel = new Label
         {
-            Dock = DockStyle.Fill,
+            Text = "ОКНА",
             AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(4),
+            Font = Theme.LabelSmall,
+            ForeColor = Theme.OnSurfaceVariant,
+            BackColor = Color.Transparent,
+            Margin = new Padding(4, 0, 0, 6),
         };
-        buttons.Controls.AddRange(new Control[] { showButton, refreshButton, topMostBox, clickThroughBox });
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(windowList, 0, 0);
-        layout.Controls.Add(buttons, 0, 1);
-        Controls.Add(layout);
+        var listCard = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(8), Margin = new Padding(0) };
+        listCard.Controls.Add(windowList);
 
-        RefreshWindows();
+        var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0, 10, 0, 0) };
+        buttonRow.Controls.AddRange(new Control[] { showButton, refreshButton });
+
+        var switches = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
+        switches.Controls.AddRange(new Control[] { topMostSwitch, clickThroughSwitch });
+
+        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, 8, 0) };
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.Controls.Add(windowsLabel, 0, 0);
+        left.Controls.Add(listCard, 0, 1);
+        left.Controls.Add(buttonRow, 0, 2);
+        left.Controls.Add(switches, 0, 3);
+
+        var chatLabel = new Label
+        {
+            Text = "ЧАТ",
+            AutoSize = true,
+            Font = Theme.LabelSmall,
+            ForeColor = Theme.OnSurfaceVariant,
+            BackColor = Color.Transparent,
+            Margin = new Padding(4, 0, 0, 4),
+        };
+
+        var chatHint = new Label
+        {
+            Text = "Чат откроется поверх зеркала справа, как у\nтвич-стримеров. Если включены сквозные\nклики, чат только для чтения.",
+            AutoSize = true,
+            Font = Theme.LabelSmall,
+            ForeColor = Theme.OnSurfaceVariant,
+            BackColor = Color.Transparent,
+            Margin = new Padding(4, 0, 0, 0),
+        };
+
+        var chatStack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.SurfaceContainerLow };
+        chatStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        chatStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        chatStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        chatStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        chatStack.Controls.Add(chatLabel, 0, 0);
+        chatStack.Controls.Add(chatUrlField, 0, 1);
+        chatStack.Controls.Add(chatInMirrorSwitch, 0, 2);
+        chatStack.Controls.Add(chatHint, 0, 3);
+
+        var chatCard = new Md3Card { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(8, 0, 0, 0) };
+        chatCard.Controls.Add(chatStack);
+
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        content.Controls.Add(left, 0, 0);
+        content.Controls.Add(chatCard, 1, 0);
+        Controls.Add(content);
+    }
+
+    void ApplySettings()
+    {
+        topMostSwitch.Checked = settings.TopMost;
+        clickThroughSwitch.Checked = settings.ClickThrough;
+        chatInMirrorSwitch.Checked = settings.ChatInMirror;
+        chatUrlField.Text = settings.ChatUrl;
     }
 
     void RefreshWindows()
@@ -65,12 +170,25 @@ sealed class MainForm : Form
         foreach (var entry in entries) windowList.Items.Add(entry);
         windowList.EndUpdate();
 
+        SelectWindow(selected != IntPtr.Zero ? selected : FindByTitle(settings.LastWindowTitle));
+    }
+
+    IntPtr FindByTitle(string title)
+    {
+        if (title.Length == 0) return IntPtr.Zero;
+        foreach (WindowEntry entry in windowList.Items)
+            if (entry.Title == title) return entry.Handle;
+        return IntPtr.Zero;
+    }
+
+    void SelectWindow(IntPtr handle)
+    {
         for (int i = 0; i < windowList.Items.Count; i++)
         {
-            if (((WindowEntry)windowList.Items[i]!).Handle == selected)
+            if (((WindowEntry)windowList.Items[i]!).Handle == handle)
             {
                 windowList.SelectedIndex = i;
-                break;
+                return;
             }
         }
         if (windowList.SelectedIndex < 0 && windowList.Items.Count > 0) windowList.SelectedIndex = 0;
@@ -79,10 +197,65 @@ sealed class MainForm : Form
     void ShowMirror()
     {
         if (windowList.SelectedItem is not WindowEntry entry) return;
-        var mirror = new MirrorForm(entry.Handle, entry.Title, topMostBox.Checked, clickThroughBox.Checked, Screen.FromControl(this));
+        settings.LastWindowTitle = entry.Title;
+        string? chatUrl = null;
+        if (chatInMirrorSwitch.Checked && chatUrlField.Text.Trim().Length > 0)
+            chatUrl = NormalizeUrl(chatUrlField.Text);
+        var mirror = new MirrorForm(entry.Handle, entry.Title, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, Screen.FromControl(this));
         Hide();
         mirror.FormClosed += (_, _) => { Show(); Activate(); };
         mirror.Show();
+    }
+
+    static string NormalizeUrl(string url)
+    {
+        url = url.Trim();
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            url = "https://" + url;
+        return url;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Glass.ApplyAcrylic(this);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        TextRenderer.DrawText(g, "Зеркало окна", Theme.TitleLarge, new Rectangle(20, 12, ClientSize.Width - 100, 30), Theme.OnSurface, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, "покажи любое окно в стриме Telegram", Theme.LabelSmall, new Rectangle(20, 42, ClientSize.Width - 100, 16), Theme.OnSurfaceVariant, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0084) // WM_NCHITTEST - drag и ресайз без рамки
+        {
+            long lp = m.LParam.ToInt64();
+            Point point = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+            bool left = point.X <= ResizeBorder;
+            bool right = point.X >= ClientSize.Width - ResizeBorder;
+            bool top = point.Y <= ResizeBorder;
+            bool bottom = point.Y >= ClientSize.Height - ResizeBorder;
+            m.Result = (IntPtr)(top && left ? 13 : top && right ? 14 : bottom && left ? 16 : bottom && right ? 17
+                : left ? 10 : right ? 11 : top ? 12 : bottom ? 15
+                : point.Y <= HeaderHeight ? 2 : 1);
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        settings.TopMost = topMostSwitch.Checked;
+        settings.ClickThrough = clickThroughSwitch.Checked;
+        settings.ChatInMirror = chatInMirrorSwitch.Checked;
+        settings.ChatUrl = chatUrlField.Text;
+        settings.Save();
+        liveRefresh.Stop();
+        base.OnFormClosed(e);
     }
 
     sealed record WindowEntry(IntPtr Handle, string Title)
