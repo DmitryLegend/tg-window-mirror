@@ -16,6 +16,9 @@ sealed class MainForm : Form
     readonly Panel previewArea = new() { Dock = DockStyle.Fill, BackColor = Theme.SurfaceContainerHighest };
     readonly Md3Button addButton = new() { Text = "+", Style = Md3ButtonStyle.Tonal, AutoSize = false, Size = new Size(44, 34) };
     readonly Md3Button removeButton = new() { Text = "−", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(44, 34) };
+    readonly Md3Button moveUpButton = new() { Text = "↑", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(44, 34), Enabled = false };
+    readonly Md3Button moveDownButton = new() { Text = "↓", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(44, 34), Enabled = false };
+    readonly Md3Button visibilityButton = new() { Text = "○", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(44, 34), Enabled = false };
     readonly Md3Button refreshButton = new() { Text = "Обновить", Style = Md3ButtonStyle.Outlined, Dock = DockStyle.Fill };
     readonly Md3Button startButton = new() { Text = "Начать зеркало", Style = Md3ButtonStyle.Filled };
     readonly Md3Button closeButton = new() { Text = "×", Style = Md3ButtonStyle.Text, AutoSize = false, Size = new Size(36, 36), TabStop = false };
@@ -33,6 +36,9 @@ sealed class MainForm : Form
         Margin = new Padding(16, 10, 0, 0),
     };
     readonly System.Windows.Forms.Timer liveRefresh = new() { Interval = 2000 };
+
+    MirrorForm? activeMirror;
+    bool closingApp;
 
     public MainForm()
     {
@@ -75,9 +81,13 @@ sealed class MainForm : Form
 
     void BuildContent()
     {
-        startButton.Click += (_, _) => ShowMirror();
+        startButton.Click += (_, _) => ToggleMirror();
         addButton.Click += (_, _) => AddSelectedWindow();
         removeButton.Click += (_, _) => RemoveSelectedSceneItem();
+        moveUpButton.Click += (_, _) => MoveSceneItem(-1);
+        moveDownButton.Click += (_, _) => MoveSceneItem(1);
+        visibilityButton.Click += (_, _) => ToggleSceneVisibility();
+        sceneList.SelectedIndexChanged += (_, _) => UpdateSceneButtons();
         refreshButton.Click += (_, _) => RefreshWindows();
         windowList.DoubleClick += (_, _) => AddSelectedWindow();
 
@@ -101,7 +111,7 @@ sealed class MainForm : Form
     Md3Card BuildSourcesCard()
     {
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 12) };
-        buttons.Controls.AddRange(new Control[] { addButton, removeButton });
+        buttons.Controls.AddRange(new Control[] { addButton, removeButton, moveUpButton, moveDownButton, visibilityButton });
 
         var stack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Theme.SurfaceContainerLow };
         stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -232,8 +242,8 @@ sealed class MainForm : Form
     void AddSelectedWindow()
     {
         if (windowList.SelectedItem is not WindowEntry entry) return;
-        if (settings.Scene.Contains(entry.Title)) return;
-        settings.Scene.Add(entry.Title);
+        if (settings.Scene.Any(s => s.Title == entry.Title)) return;
+        settings.Scene.Add(new SceneEntry { Title = entry.Title });
         UpdateSceneList();
         sceneList.SelectedIndex = sceneList.Items.Count - 1;
     }
@@ -245,24 +255,64 @@ sealed class MainForm : Form
         UpdateSceneList();
     }
 
+    void MoveSceneItem(int delta)
+    {
+        int index = sceneList.SelectedIndex;
+        int target = index + delta;
+        if (index < 0 || target < 0 || target >= settings.Scene.Count) return;
+        (settings.Scene[index], settings.Scene[target]) = (settings.Scene[target], settings.Scene[index]);
+        UpdateSceneList();
+        sceneList.SelectedIndex = target;
+    }
+
+    void ToggleSceneVisibility()
+    {
+        int index = sceneList.SelectedIndex;
+        if (index < 0) return;
+        settings.Scene[index].Visible = !settings.Scene[index].Visible;
+        UpdateSceneList();
+        sceneList.SelectedIndex = index;
+        UpdateSceneButtons();
+    }
+
+    void UpdateSceneButtons()
+    {
+        int index = sceneList.SelectedIndex;
+        bool has = index >= 0;
+        moveUpButton.Enabled = has && index > 0;
+        moveDownButton.Enabled = has && index < settings.Scene.Count - 1;
+        visibilityButton.Enabled = has;
+        visibilityButton.Text = has && settings.Scene[index].Visible ? "●" : "○";
+    }
+
     void UpdateSceneList()
     {
+        int selected = sceneList.SelectedIndex;
         sceneList.BeginUpdate();
         sceneList.Items.Clear();
-        foreach (string title in settings.Scene) sceneList.Items.Add(title);
+        foreach (var entry in settings.Scene) sceneList.Items.Add(entry);
         sceneList.EndUpdate();
+        if (selected >= 0 && selected < sceneList.Items.Count) sceneList.SelectedIndex = selected;
         UpdatePreviewSources();
+        UpdateSceneButtons();
     }
+
+    IEnumerable<string> VisibleSceneTitles() => settings.Scene.Where(s => s.Visible).Select(s => s.Title);
 
     void UpdatePreviewSources()
     {
-        var sources = Native.ResolveWindows(settings.Scene);
+        var sources = Native.ResolveWindows(VisibleSceneTitles());
         preview.SetSources(sources);
     }
 
-    void ShowMirror()
+    void ToggleMirror()
     {
-        var sources = Native.ResolveWindows(settings.Scene);
+        if (activeMirror != null)
+        {
+            activeMirror.Close();
+            return;
+        }
+        var sources = Native.ResolveWindows(VisibleSceneTitles());
         if (sources.Count == 0)
         {
             presetHint.Text = "Сцена пуста - добавь окна в источниках";
@@ -271,17 +321,22 @@ sealed class MainForm : Form
         string? chatUrl = null;
         if (chatInMirrorSwitch.Checked && chatUrlField.Text.Trim().Length > 0)
             chatUrl = NormalizeUrl(chatUrlField.Text);
-        var mirror = new MirrorForm(sources, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, settings, Screen.FromControl(this));
-        preview.Hide();
-        Hide();
-        mirror.FormClosed += (_, _) =>
+        activeMirror = new MirrorForm(sources, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, settings, Screen.FromControl(this));
+        activeMirror.FormClosed += (_, _) =>
         {
-            Show();
+            activeMirror = null;
+            startButton.Text = "Начать зеркало";
+            if (closingApp || IsDisposed) return;
+            WindowState = FormWindowState.Normal;
             Activate();
             preview.Show();
             PositionPreview();
         };
-        mirror.Show();
+        startButton.Text = "Остановить зеркало";
+        preview.Hide();
+        activeMirror.Show();
+        // сворачиваемся, а не прячемся: кнопку «Остановить» можно достать из панели задач
+        WindowState = FormWindowState.Minimized;
     }
 
     static string NormalizeUrl(string url)
@@ -333,14 +388,14 @@ sealed class MainForm : Form
     void SavePreset(int index)
     {
         while (settings.Presets.Count <= index) settings.Presets.Add(new List<string>());
-        settings.Presets[index] = new List<string>(settings.Scene);
+        settings.Presets[index] = settings.Scene.Select(s => s.Title).ToList();
         presetHint.Text = $"F{index + 1}: сцена сохранена ({settings.Scene.Count})";
     }
 
     void SelectPreset(int index)
     {
         if (index >= settings.Presets.Count || settings.Presets[index].Count == 0) return;
-        settings.Scene = new List<string>(settings.Presets[index]);
+        settings.Scene = settings.Presets[index].Select(t => new SceneEntry { Title = t }).ToList();
         UpdateSceneList();
         presetHint.Text = $"F{index + 1}: {settings.Scene.Count} источник(ов)";
     }
@@ -375,6 +430,17 @@ sealed class MainForm : Form
             return;
         }
         base.WndProc(ref m);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (activeMirror != null)
+        {
+            closingApp = true;
+            activeMirror.Close();
+            activeMirror = null;
+        }
+        base.OnFormClosing(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

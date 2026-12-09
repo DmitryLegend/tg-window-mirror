@@ -9,7 +9,7 @@ sealed class AppSettings
     public bool ChatInMirror { get; set; } = true;
     public string ChatUrl { get; set; } = "";
     public string LastWindowTitle { get; set; } = "";
-    public List<string> Scene { get; set; } = new();
+    public List<SceneEntry> Scene { get; set; } = new();
     public List<List<string>> Presets { get; set; } = new();
     public Rectangle? ChatOverlayBounds { get; set; }
 
@@ -43,4 +43,12 @@ sealed class AppSettings
             // настройки - не повод падать
         }
     }
+}
+
+sealed class SceneEntry
+{
+    public string Title { get; set; } = "";
+    public bool Visible { get; set; } = true;
+
+    public override string ToString() => Visible ? Title : Title + "  (скрыто)";
 }
