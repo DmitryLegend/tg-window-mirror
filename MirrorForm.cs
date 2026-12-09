@@ -9,7 +9,7 @@ sealed class MirrorForm : Form
     const int SnapshotHotkeyId = 2;
     const int PresetHotkeyBase = 100;
 
-    readonly List<string> presets;
+    readonly AppSettings settings;
     readonly Screen screen;
     readonly bool clickThrough;
     readonly string? chatUrl;
@@ -32,11 +32,11 @@ sealed class MirrorForm : Form
     string? statusNote;
     DateTime statusUntil;
 
-    public MirrorForm(IntPtr source, string title, bool topMost, bool clickThrough, string? chatUrl, List<string> presets, Screen screen)
+    public MirrorForm(IntPtr source, string title, bool topMost, bool clickThrough, string? chatUrl, AppSettings settings, Screen screen)
     {
         this.source = source;
         sourceTitle = title;
-        this.presets = presets;
+        this.settings = settings;
         this.screen = screen;
         this.clickThrough = clickThrough;
         this.chatUrl = chatUrl;
@@ -85,7 +85,7 @@ sealed class MirrorForm : Form
         UpdateThumbnail();
         if (chatUrl != null)
         {
-            chat = new ChatOverlayForm(chatUrl, clickThrough, screen);
+            chat = new ChatOverlayForm(chatUrl, clickThrough, screen, settings.ChatOverlayBounds);
             chat.Show();
         }
     }
@@ -95,8 +95,8 @@ sealed class MirrorForm : Form
         if (clickThrough && !Native.RegisterHotKey(Handle, CloseHotkeyId, Native.MOD_CONTROL | Native.MOD_ALT, (uint)Keys.Q))
             MessageBox.Show(this, "Ctrl+Alt+Q занят другим приложением. Закрыть зеркало можно через Alt+Tab.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Native.RegisterHotKey(Handle, SnapshotHotkeyId, Native.MOD_CONTROL | Native.MOD_ALT, (uint)Keys.S);
-        for (int i = 0; i < presets.Count && i < 9; i++)
-            if (presets[i].Length > 0)
+        for (int i = 0; i < settings.Presets.Count && i < 9; i++)
+            if (settings.Presets[i].Length > 0)
                 Native.RegisterHotKey(Handle, PresetHotkeyBase + i, 0, (uint)Keys.F1 + (uint)i);
     }
 
@@ -118,7 +118,7 @@ sealed class MirrorForm : Form
             if (id >= PresetHotkeyBase)
             {
                 int index = id - PresetHotkeyBase;
-                if (index < presets.Count) TrySwitchToPreset(presets[index]);
+                if (index < settings.Presets.Count) TrySwitchToPreset(settings.Presets[index]);
                 return;
             }
         }
@@ -161,7 +161,7 @@ sealed class MirrorForm : Form
 
     bool TryAutoSwitch()
     {
-        foreach (string title in presets)
+        foreach (string title in settings.Presets)
         {
             if (title.Length == 0) continue;
             IntPtr hwnd = Native.FindWindowByTitle(title);
@@ -357,7 +357,13 @@ sealed class MirrorForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         sessionTimer.Stop();
-        chat?.Close();
+        if (chat != null)
+        {
+            settings.ChatOverlayBounds = chat.Bounds;
+            settings.Save();
+            chat.Close();
+            chat = null;
+        }
         if (clickThrough) Native.UnregisterHotKey(Handle, CloseHotkeyId);
         Native.UnregisterHotKey(Handle, SnapshotHotkeyId);
         for (int i = 0; i < 9; i++) Native.UnregisterHotKey(Handle, PresetHotkeyBase + i);

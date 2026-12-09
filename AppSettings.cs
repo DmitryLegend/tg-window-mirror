@@ -10,6 +10,7 @@ sealed class AppSettings
     public string ChatUrl { get; set; } = "";
     public string LastWindowTitle { get; set; } = "";
     public List<string> Presets { get; set; } = new();
+    public Rectangle? ChatOverlayBounds { get; set; }
 
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),

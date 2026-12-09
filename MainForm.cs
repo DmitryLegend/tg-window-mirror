@@ -18,7 +18,7 @@ sealed class MainForm : Form
     readonly Md3Switch topMostSwitch = new() { Text = "Поверх всех окон", Checked = true };
     readonly Md3Switch clickThroughSwitch = new() { Text = "Клики сквозные" };
     readonly Md3Switch chatInMirrorSwitch = new() { Text = "Чат в зеркале", Checked = true };
-    readonly Md3TextField chatUrlField = new() { PlaceholderText = "Ссылка на чат (twitch, t.me, ...)" };
+    readonly Md3TextField chatUrlField = new() { PlaceholderText = "https://web.telegram.org или ссылка на чат" };
     readonly Label previewTitle = new()
     {
         AutoSize = false,
@@ -163,7 +163,7 @@ sealed class MainForm : Form
     {
         var hint = new Label
         {
-            Text = "Чат откроется поверх зеркала справа, как у твич-стримеров. При сквозных кликах чат только для чтения.",
+            Text = "Войди в Telegram прямо в оверлее (сессия запомнится) или вставь ссылку на чат. При сквозных кликах чат только для чтения.",
             AutoSize = true,
             Font = Theme.LabelSmall,
             ForeColor = Theme.OnSurfaceVariant,
@@ -215,7 +215,7 @@ sealed class MainForm : Form
         topMostSwitch.Checked = settings.TopMost;
         clickThroughSwitch.Checked = settings.ClickThrough;
         chatInMirrorSwitch.Checked = settings.ChatInMirror;
-        chatUrlField.Text = settings.ChatUrl;
+        chatUrlField.Text = settings.ChatUrl.Length > 0 ? settings.ChatUrl : "https://web.telegram.org";
     }
 
     void RefreshWindows()
@@ -275,7 +275,7 @@ sealed class MainForm : Form
         string? chatUrl = null;
         if (chatInMirrorSwitch.Checked && chatUrlField.Text.Trim().Length > 0)
             chatUrl = NormalizeUrl(chatUrlField.Text);
-        var mirror = new MirrorForm(entry.Handle, entry.Title, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, settings.Presets, Screen.FromControl(this));
+        var mirror = new MirrorForm(entry.Handle, entry.Title, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, settings, Screen.FromControl(this));
         Hide();
         mirror.FormClosed += (_, _) => { Show(); Activate(); };
         mirror.Show();
