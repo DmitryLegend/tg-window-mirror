@@ -31,9 +31,6 @@ static class Native
     [DllImport("user32.dll")]
     public static extern bool IsIconic(IntPtr hWnd);
 
-    [DllImport("user32.dll")]
-    public static extern short GetAsyncKeyState(int virtualKey);
-
     public static IntPtr FindWindowByTitle(string title)
     {
         IntPtr found = IntPtr.Zero;

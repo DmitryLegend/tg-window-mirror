@@ -7,7 +7,6 @@ sealed class AppSettings
     public bool TopMost { get; set; } = true;
     public bool ClickThrough { get; set; }
     public bool ChatInMirror { get; set; } = true;
-    public bool ClickHighlight { get; set; }
     public string ChatUrl { get; set; } = "";
     public string LastWindowTitle { get; set; } = "";
     public List<string> Presets { get; set; } = new();

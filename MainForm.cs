@@ -17,7 +17,6 @@ sealed class MainForm : Form
     readonly Md3Button refreshButton = new() { Text = "Обновить", Style = Md3ButtonStyle.Text };
     readonly Md3Switch topMostSwitch = new() { Text = "Поверх всех окон", Checked = true };
     readonly Md3Switch clickThroughSwitch = new() { Text = "Клики сквозные" };
-    readonly Md3Switch clickHighlightSwitch = new() { Text = "Подсветка кликов" };
     readonly Md3Switch chatInMirrorSwitch = new() { Text = "Чат в зеркале", Checked = true };
     readonly Md3TextField chatUrlField = new() { PlaceholderText = "Ссылка на чат (twitch, t.me, ...)" };
     readonly Label presetHint = new()
@@ -30,8 +29,6 @@ sealed class MainForm : Form
         Margin = new Padding(4, 8, 0, 0),
     };
     readonly System.Windows.Forms.Timer liveRefresh = new() { Interval = 2000 };
-
-    ClickHighlighter? highlighter;
 
     public MainForm()
     {
@@ -53,14 +50,6 @@ sealed class MainForm : Form
         BuildContent();
         ApplySettings();
         RefreshWindows();
-
-        highlighter = new ClickHighlighter();
-        clickHighlightSwitch.CheckedChanged += (_, _) =>
-        {
-            if (clickHighlightSwitch.Checked) highlighter.Start();
-            else highlighter.Stop();
-        };
-        if (clickHighlightSwitch.Checked) highlighter.Start();
 
         liveRefresh.Tick += (_, _) =>
         {
@@ -104,7 +93,7 @@ sealed class MainForm : Form
         buttonRow.Controls.AddRange(new Control[] { showButton, refreshButton });
 
         var switches = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
-        switches.Controls.AddRange(new Control[] { topMostSwitch, clickThroughSwitch, clickHighlightSwitch });
+        switches.Controls.AddRange(new Control[] { topMostSwitch, clickThroughSwitch });
 
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(0, 0, 8, 0) };
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -163,7 +152,6 @@ sealed class MainForm : Form
     {
         topMostSwitch.Checked = settings.TopMost;
         clickThroughSwitch.Checked = settings.ClickThrough;
-        clickHighlightSwitch.Checked = settings.ClickHighlight;
         chatInMirrorSwitch.Checked = settings.ChatInMirror;
         chatUrlField.Text = settings.ChatUrl;
     }
@@ -309,12 +297,10 @@ sealed class MainForm : Form
     {
         settings.TopMost = topMostSwitch.Checked;
         settings.ClickThrough = clickThroughSwitch.Checked;
-        settings.ClickHighlight = clickHighlightSwitch.Checked;
         settings.ChatInMirror = chatInMirrorSwitch.Checked;
         settings.ChatUrl = chatUrlField.Text;
         settings.Save();
         liveRefresh.Stop();
-        highlighter?.Dispose();
         base.OnFormClosed(e);
     }
 
