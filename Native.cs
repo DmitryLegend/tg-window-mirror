@@ -34,6 +34,23 @@ static class Native
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int virtualKey);
 
+    public static IntPtr FindWindowByTitle(string title)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            int length = GetWindowTextLength(hwnd);
+            if (length == 0) return true;
+            var text = new StringBuilder(length + 1);
+            GetWindowText(hwnd, text, text.Capacity);
+            if (text.ToString() != title) return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     [DllImport("user32.dll")]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint virtualKey);
 
@@ -74,6 +91,7 @@ static class Native
     }
 
     public const int DWM_TNP_RECTDESTINATION = 0x1;
+    public const int DWM_TNP_RECTSOURCE = 0x2;
     public const int DWM_TNP_OPACITY = 0x4;
     public const int DWM_TNP_VISIBLE = 0x8;
     public const int DWM_TNP_SOURCECLIENTAREAONLY = 0x10;

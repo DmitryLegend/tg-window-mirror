@@ -17,9 +17,21 @@ sealed class MainForm : Form
     readonly Md3Button refreshButton = new() { Text = "Обновить", Style = Md3ButtonStyle.Text };
     readonly Md3Switch topMostSwitch = new() { Text = "Поверх всех окон", Checked = true };
     readonly Md3Switch clickThroughSwitch = new() { Text = "Клики сквозные" };
+    readonly Md3Switch clickHighlightSwitch = new() { Text = "Подсветка кликов" };
     readonly Md3Switch chatInMirrorSwitch = new() { Text = "Чат в зеркале", Checked = true };
     readonly Md3TextField chatUrlField = new() { PlaceholderText = "Ссылка на чат (twitch, t.me, ...)" };
+    readonly Label presetHint = new()
+    {
+        Text = "F1–F9: пресеты окон · Shift+F1–F9: запомнить выбранное",
+        AutoSize = true,
+        Font = Theme.LabelSmall,
+        ForeColor = Theme.OnSurfaceVariant,
+        BackColor = Color.Transparent,
+        Margin = new Padding(4, 8, 0, 0),
+    };
     readonly System.Windows.Forms.Timer liveRefresh = new() { Interval = 2000 };
+
+    ClickHighlighter? highlighter;
 
     public MainForm()
     {
@@ -41,6 +53,14 @@ sealed class MainForm : Form
         BuildContent();
         ApplySettings();
         RefreshWindows();
+
+        highlighter = new ClickHighlighter();
+        clickHighlightSwitch.CheckedChanged += (_, _) =>
+        {
+            if (clickHighlightSwitch.Checked) highlighter.Start();
+            else highlighter.Stop();
+        };
+        if (clickHighlightSwitch.Checked) highlighter.Start();
 
         liveRefresh.Tick += (_, _) =>
         {
@@ -84,17 +104,19 @@ sealed class MainForm : Form
         buttonRow.Controls.AddRange(new Control[] { showButton, refreshButton });
 
         var switches = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
-        switches.Controls.AddRange(new Control[] { topMostSwitch, clickThroughSwitch });
+        switches.Controls.AddRange(new Control[] { topMostSwitch, clickThroughSwitch, clickHighlightSwitch });
 
-        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, 8, 0) };
+        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(0, 0, 8, 0) };
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.Controls.Add(windowsLabel, 0, 0);
         left.Controls.Add(listCard, 0, 1);
         left.Controls.Add(buttonRow, 0, 2);
         left.Controls.Add(switches, 0, 3);
+        left.Controls.Add(presetHint, 0, 4);
 
         var chatLabel = new Label
         {
@@ -141,6 +163,7 @@ sealed class MainForm : Form
     {
         topMostSwitch.Checked = settings.TopMost;
         clickThroughSwitch.Checked = settings.ClickThrough;
+        clickHighlightSwitch.Checked = settings.ClickHighlight;
         chatInMirrorSwitch.Checked = settings.ChatInMirror;
         chatUrlField.Text = settings.ChatUrl;
     }
@@ -201,7 +224,7 @@ sealed class MainForm : Form
         string? chatUrl = null;
         if (chatInMirrorSwitch.Checked && chatUrlField.Text.Trim().Length > 0)
             chatUrl = NormalizeUrl(chatUrlField.Text);
-        var mirror = new MirrorForm(entry.Handle, entry.Title, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, Screen.FromControl(this));
+        var mirror = new MirrorForm(entry.Handle, entry.Title, topMostSwitch.Checked, clickThroughSwitch.Checked, chatUrl, settings.Presets, Screen.FromControl(this));
         Hide();
         mirror.FormClosed += (_, _) => { Show(); Activate(); };
         mirror.Show();
@@ -213,6 +236,41 @@ sealed class MainForm : Form
         if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             url = "https://" + url;
         return url;
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        Keys key = keyData & Keys.KeyCode;
+        if (key >= Keys.F1 && key <= Keys.F9)
+        {
+            int index = (int)key - (int)Keys.F1;
+            if ((keyData & Keys.Shift) == Keys.Shift) SavePreset(index);
+            else SelectPreset(index);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    void SavePreset(int index)
+    {
+        if (windowList.SelectedItem is not WindowEntry entry) return;
+        while (settings.Presets.Count <= index) settings.Presets.Add("");
+        settings.Presets[index] = entry.Title;
+        presetHint.Text = $"F{index + 1}: сохранено - {entry.Title}";
+    }
+
+    void SelectPreset(int index)
+    {
+        if (index >= settings.Presets.Count || settings.Presets[index].Length == 0) return;
+        string title = settings.Presets[index];
+        IntPtr handle = FindByTitle(title);
+        if (handle == IntPtr.Zero)
+        {
+            presetHint.Text = $"F{index + 1}: окно не найдено ({title})";
+            return;
+        }
+        SelectWindow(handle);
+        presetHint.Text = $"F{index + 1}: {title}";
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -251,10 +309,12 @@ sealed class MainForm : Form
     {
         settings.TopMost = topMostSwitch.Checked;
         settings.ClickThrough = clickThroughSwitch.Checked;
+        settings.ClickHighlight = clickHighlightSwitch.Checked;
         settings.ChatInMirror = chatInMirrorSwitch.Checked;
         settings.ChatUrl = chatUrlField.Text;
         settings.Save();
         liveRefresh.Stop();
+        highlighter?.Dispose();
         base.OnFormClosed(e);
     }
 
