@@ -133,9 +133,9 @@ sealed class ChatOverlayForm : Form
         {
             using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
             var root = doc.RootElement;
-            string sender = root.TryGetProperty("sender", out var s) ? s.GetString() ?? "" : "";
+            string senderName = root.TryGetProperty("sender", out var s) ? s.GetString() ?? "" : "";
             string text = root.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-            if (text.Length > 0) feed.Add(sender, text);
+            if (text.Length > 0) feed.Add(senderName, text);
         }
         catch
         {
