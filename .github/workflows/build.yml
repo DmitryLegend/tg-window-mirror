@@ -42,15 +42,30 @@ jobs:
           path: rust/target/release/fronzes.exe
           if-no-files-found: error
 
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, rust]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TgWindowMirror-win-x64
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fronzes-rs-win-x64
+          path: dist
+
       - name: Update latest release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload latest publish/TgWindowMirror.exe --clobber
+            gh release upload latest dist/TgWindowMirror.exe dist/fronzes.exe --clobber
             gh release edit latest --notes "Автосборка из коммита ${{ github.sha }}"
           } else {
-            gh release create latest publish/TgWindowMirror.exe --title "Latest build" --notes "Автосборка из коммита ${{ github.sha }}" --latest
+            gh release create latest dist/TgWindowMirror.exe dist/fronzes.exe --title "Latest build" --notes "Автосборка из коммита ${{ github.sha }}" --latest
           }
