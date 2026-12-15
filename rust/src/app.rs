@@ -371,7 +371,7 @@ impl App {
         ui.painter().rect_stroke(
             rect,
             12,
-            egui::Stroke::new(1.0, Theme::OUTLINE),
+            egui::Stroke::new(1.0_f32, Theme::OUTLINE),
             egui::StrokeKind::Inside,
         );
         if self.scene.is_empty() {

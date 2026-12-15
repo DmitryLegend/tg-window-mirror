@@ -78,7 +78,7 @@ pub fn wave_progress(ui: &mut Ui, height: f32) {
         x += 2.0;
     }
     ui.painter()
-        .add(egui::Shape::line(points, egui::Stroke::new(2.0, Theme::PRIMARY)));
+        .add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, Theme::PRIMARY)));
     ui.ctx().request_repaint();
 }
 

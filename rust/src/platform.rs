@@ -6,7 +6,6 @@ use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
     DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
     DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
-    HTHUMBNAIL,
 };
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
@@ -22,6 +21,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+fn hwnd(value: isize) -> HWND {
+    HWND(value as *mut std::ffi::c_void)
+}
 
 /// Прямоугольник в физических пикселях.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,8 +140,10 @@ impl Hotkeys {
 }
 
 pub fn hwnd_from_creation_context(cc: &eframe::CreationContext<'_>) -> isize {
-    match cc.raw_window_handle {
-        raw_window_handle::RawWindowHandle::Win32(handle) => handle.hwnd.get(),
+    use raw_window_handle::HasWindowHandle;
+    let Ok(handle) = cc.window_handle() else { return 0 };
+    match handle.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(win32) => win32.hwnd.get(),
         _ => 0,
     }
 }
@@ -159,7 +164,7 @@ pub fn enumerate_windows() -> Vec<(isize, String)> {
             if copied <= 0 {
                 return TRUE;
             }
-            list.push((hwnd.0, String::from_utf16_lossy(&buffer[..copied as usize])));
+            list.push((hwnd.0 as isize, String::from_utf16_lossy(&buffer[..copied as usize])));
             TRUE
         }
     }
@@ -168,14 +173,14 @@ pub fn enumerate_windows() -> Vec<(isize, String)> {
     unsafe {
         let _ = EnumWindows(Some(callback), LPARAM(&mut list as *mut _ as isize));
     }
-    let shell = unsafe { GetShellWindow() };
+    let shell = unsafe { GetShellWindow() }.0 as isize;
     let own_pid = std::process::id();
-    list.retain(|(hwnd, _)| {
-        if *hwnd == shell.0 {
+    list.retain(|(handle, _)| {
+        if *handle == shell {
             return false;
         }
         let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(HWND(*hwnd), Some(&mut pid)) };
+        unsafe { GetWindowThreadProcessId(hwnd(*handle), Some(&mut pid)) };
         pid != own_pid
     });
     list
@@ -185,35 +190,35 @@ pub fn find_window_by_title(title: &str) -> Option<isize> {
     enumerate_windows()
         .into_iter()
         .find(|(_, candidate)| candidate == title)
-        .map(|(hwnd, _)| hwnd)
+        .map(|(handle, _)| handle)
 }
 
-pub fn is_window(hwnd: isize) -> bool {
-    unsafe { IsWindow(HWND(hwnd)).as_bool() }
+pub fn is_window(handle: isize) -> bool {
+    unsafe { IsWindow(hwnd(handle)).as_bool() }
 }
 
-pub fn is_iconic(hwnd: isize) -> bool {
-    unsafe { IsIconic(HWND(hwnd)).as_bool() }
+pub fn is_iconic(handle: isize) -> bool {
+    unsafe { IsIconic(hwnd(handle)).as_bool() }
 }
 
-pub fn set_click_through(hwnd: isize, enabled: bool) {
+pub fn set_click_through(handle: isize, enabled: bool) {
     unsafe {
-        let hwnd = HWND(hwnd);
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let window = hwnd(handle);
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
         let flags = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
         let updated = if enabled { style | flags } else { style & !flags };
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
+        SetWindowLongPtrW(window, GWL_EXSTYLE, updated);
     }
 }
 
-pub fn set_topmost(hwnd: isize, enabled: bool) {
+pub fn set_topmost(handle: isize, enabled: bool) {
     unsafe {
         let insert_after = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        let _ = SetWindowPos(HWND(hwnd), insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd(handle), insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 
-pub fn apply_glass(hwnd: isize) {
+pub fn apply_glass(handle: isize) {
     #[repr(C)]
     struct AccentPolicy {
         accent_state: i32,
@@ -245,7 +250,7 @@ pub fn apply_glass(hwnd: isize) {
             data: &mut accent as *mut _ as *mut std::ffi::c_void,
             size_of_data: std::mem::size_of::<AccentPolicy>(),
         };
-        procedure(HWND(hwnd), &mut data);
+        procedure(hwnd(handle), &mut data);
     }
 }
 
@@ -254,7 +259,7 @@ pub fn save_snapshot(area: RectI, path: &std::path::Path) -> std::io::Result<()>
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "пустая область"));
     }
     unsafe {
-        let screen = GetDC(HWND(0));
+        let screen = GetDC(hwnd(0));
         let memory = CreateCompatibleDC(screen);
         let bitmap = CreateCompatibleBitmap(screen, area.w, area.h);
         let old = SelectObject(memory, HGDIOBJ(bitmap.0));
@@ -282,7 +287,7 @@ pub fn save_snapshot(area: RectI, path: &std::path::Path) -> std::io::Result<()>
         SelectObject(memory, old);
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
         let _ = DeleteDC(memory);
-        ReleaseDC(HWND(0), screen);
+        ReleaseDC(hwnd(0), screen);
 
         if lines == 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::Other, "GetDIBits failed"));
@@ -318,7 +323,7 @@ pub struct ThumbnailScene {
 struct Item {
     hwnd: isize,
     title: String,
-    thumb: Option<HTHUMBNAIL>,
+    thumb: Option<isize>,
     crop: RectI,
     source_size: (i32, i32),
     tile: RectI,
@@ -331,8 +336,8 @@ impl ThumbnailScene {
         Self { destination: 0, area: RectI::default(), items: Vec::new() }
     }
 
-    pub fn set_destination(&mut self, hwnd: isize) {
-        self.destination = hwnd;
+    pub fn set_destination(&mut self, handle: isize) {
+        self.destination = handle;
     }
 
     pub fn set_area(&mut self, area: RectI) {
@@ -351,16 +356,16 @@ impl ThumbnailScene {
         let mut index = self.items.len();
         while index > 0 {
             index -= 1;
-            if !sources.iter().any(|(hwnd, _)| *hwnd == self.items[index].hwnd) {
+            if !sources.iter().any(|(handle, _)| *handle == self.items[index].hwnd) {
                 self.remove_item(index);
             }
         }
         let mut ordered = Vec::with_capacity(sources.len());
-        for (hwnd, title) in sources {
-            let mut item = match self.items.iter().position(|candidate| candidate.hwnd == *hwnd) {
+        for (handle, title) in sources {
+            let mut item = match self.items.iter().position(|candidate| candidate.hwnd == *handle) {
                 Some(position) => self.items.remove(position),
                 None => Item {
-                    hwnd: *hwnd,
+                    hwnd: *handle,
                     title: String::new(),
                     thumb: None,
                     crop: RectI::default(),
@@ -393,15 +398,14 @@ impl ThumbnailScene {
         let tiles = grid(self.items.len(), self.area);
         for (index, item) in self.items.iter_mut().enumerate() {
             if item.thumb.is_none() {
-                let mut thumb: HTHUMBNAIL = unsafe { std::mem::zeroed() };
-                if DwmRegisterThumbnail(HWND(self.destination), HWND(item.hwnd), &mut thumb).is_err() {
-                    continue;
+                match unsafe { DwmRegisterThumbnail(hwnd(self.destination), hwnd(item.hwnd)) } {
+                    Ok(thumb) => item.thumb = Some(thumb),
+                    Err(_) => continue,
                 }
-                item.thumb = Some(thumb);
             }
             let thumb = item.thumb.unwrap();
-            let mut size = windows::Win32::Foundation::SIZE { cx: 0, cy: 0 };
-            if DwmQueryThumbnailSourceSize(thumb, &mut size).is_err() || size.cx <= 0 || size.cy <= 0 {
+            let Ok(size) = (unsafe { DwmQueryThumbnailSourceSize(thumb) }) else { continue };
+            if size.cx <= 0 || size.cy <= 0 {
                 continue;
             }
             item.source_size = (size.cx, size.cy);
@@ -438,13 +442,13 @@ impl ThumbnailScene {
         let mut index = self.items.len();
         while index > 0 {
             index -= 1;
-            let hwnd = self.items[index].hwnd;
-            if !is_window(hwnd) {
+            let handle = self.items[index].hwnd;
+            if !is_window(handle) {
                 self.remove_item(index);
                 changed = true;
                 continue;
             }
-            let minimized = is_iconic(hwnd);
+            let minimized = is_iconic(handle);
             if self.items[index].hidden != minimized {
                 self.items[index].hidden = minimized;
                 changed = true;

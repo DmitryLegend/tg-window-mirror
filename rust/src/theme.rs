@@ -38,9 +38,9 @@ impl Theme {
         visuals.window_fill = Color32::TRANSPARENT;
         visuals.extreme_bg_color = Self::SURFACE_CONTAINER_HIGH;
         visuals.override_text_color = Some(Self::ON_SURFACE);
-        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, Self::ON_SURFACE_VARIANT);
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, Self::ON_SURFACE_VARIANT);
         visuals.selection.bg_fill = Self::SECONDARY_CONTAINER;
-        visuals.selection.stroke = egui::Stroke::new(1.0, Self::ON_SECONDARY_CONTAINER);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, Self::ON_SECONDARY_CONTAINER);
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.style()).clone();
