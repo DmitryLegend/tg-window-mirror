@@ -62,10 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view latest | Out-Null
+          $repo = "${{ github.repository }}"
+          gh release view latest --repo $repo | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload latest dist/TgWindowMirror.exe dist/fronzes.exe --clobber
-            gh release edit latest --notes "Автосборка из коммита ${{ github.sha }}"
+            gh release upload latest dist/TgWindowMirror.exe dist/fronzes.exe --clobber --repo $repo
+            gh release edit latest --notes "Автосборка из коммита ${{ github.sha }}" --repo $repo
           } else {
-            gh release create latest dist/TgWindowMirror.exe dist/fronzes.exe --title "Latest build" --notes "Автосборка из коммита ${{ github.sha }}" --latest
+            gh release create latest dist/TgWindowMirror.exe dist/fronzes.exe --title "Latest build" --notes "Автосборка из коммита ${{ github.sha }}" --latest --repo $repo
           }
